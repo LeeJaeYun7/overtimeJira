@@ -1,0 +1,4 @@
+# User-level Codex configuration baked into the ECS worker image.
+# Provider settings are ignored in project-local .codex/config.toml files.
+model_provider = "amazon-bedrock-runtime"
+web_search = "disabled"

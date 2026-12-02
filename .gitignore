@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Local agent controls
+AGENT_STOP
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/
+
+# Build and test artifacts
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Runtime state and logs
+.runtime/
+logs/
+state/harness.log
+state/overnight-queue.json
+state/scheduler-last-run.txt
+state/history/

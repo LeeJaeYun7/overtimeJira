@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+venv
+__pycache__
+.pytest_cache
+*.pyc
+.DS_Store
+.env
+.env.*
+AGENT_STOP
+logs
+state
+workspace
+mock/output

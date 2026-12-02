@@ -1,0 +1,25 @@
+{
+  "key": "CHRG-11",
+  "summary": "[BE] OCPP 원격 제어 명령 구현 (RemoteStart/Stop/Reset)",
+  "status": "To Do",
+  "priority": "High",
+  "type": "스토리",
+  "assignee": "tom",
+  "estimate_hours": 4,
+  "description": "## 배경\n운영자가 웹에서 충전기를 원격으로 제어할 수 있어야 한다. OCPP 1.6 Remote Actions 중 핵심 3개를 구현한다.\n\n## 구현 범위\n- RemoteStartTransaction: 충전기에 충전 시작 명령 전송\n- RemoteStopTransaction: 진행 중인 트랜잭션 원격 종료\n- ChangeAvailability: 충전기 운영 상태 변경 (Operative/Inoperative)\n- 명령 응답 타임아웃: 30초\n- 명령 이력 로깅\n\n## 완료 기준 (AC)\n- [ ] REST API POST /chargers/{id}/remote-start 호출 시 Accepted/Rejected 반환\n- [ ] REST API POST /chargers/{id}/remote-stop 호출 시 Accepted/Rejected 반환\n- [ ] 오프라인 충전기에 명령 시 즉시 Rejected 반환\n- [ ] 명령 응답 대기 타임아웃 30초 구현\n- [ ] pytest 20개 이상 통과",
+  "acceptance_criteria": [
+    "POST /chargers/{id}/remote-start → Accepted/Rejected",
+    "POST /chargers/{id}/remote-stop → Accepted/Rejected",
+    "오프라인 충전기 명령 → 즉시 Rejected",
+    "명령 응답 타임아웃 30초",
+    "pytest 20개 이상 통과"
+  ],
+  "suggested_streams": {
+    "core": "OCPP RemoteAction 핸들러 + 명령 큐",
+    "api": "REST 제어 엔드포인트",
+    "test": "통합 테스트"
+  },
+  "comments": [],
+  "repo": "https://github.com/tom-skelectlink/ev-charger-backend.git",
+  "default_branch": "main"
+}

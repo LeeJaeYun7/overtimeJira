@@ -1,0 +1,25 @@
+{
+  "key": "CHRG-12",
+  "summary": "[BE] MeterValues 집계 + 청구 금액 계산 모듈",
+  "status": "To Do",
+  "priority": "High",
+  "type": "스토리",
+  "assignee": "tom",
+  "estimate_hours": 5,
+  "description": "## 배경\n충전 트랜잭션별 kWh 사용량을 집계하고 요금제에 따른 청구 금액을 계산해야 한다.\n\n## 구현 범위\n- MeterValues 파싱: OCPP 1.6 SampledValue (Energy.Active.Import.Register)\n- 트랜잭션별 에너지 사용량 계산 (kWh)\n- 요금제 적용: 기본요금 + 단가 × kWh (피크/비피크 구분)\n- 월간 청구서 생성 (JSON + CSV)\n- REST API: GET /billing/{charger_id}?month=2026-09\n\n## 완료 기준 (AC)\n- [ ] MeterValues에서 kWh 정확히 파싱\n- [ ] 피크(09~23시) / 비피크 요금 단가 구분\n- [ ] 트랜잭션별 금액 계산 정확도 ±1원 이내\n- [ ] GET /billing/{id} 200 응답\n- [ ] pytest 25개 이상 통과",
+  "acceptance_criteria": [
+    "MeterValues kWh 파싱 정확",
+    "피크/비피크 요금 단가 구분",
+    "트랜잭션별 금액 ±1원 오차",
+    "GET /billing/{id} 200 응답",
+    "pytest 25개 이상 통과"
+  ],
+  "suggested_streams": {
+    "billing": "요금 계산 엔진",
+    "api": "청구 REST API",
+    "report": "월간 리포트 생성"
+  },
+  "comments": [],
+  "repo": "https://github.com/tom-skelectlink/ev-charger-backend.git",
+  "default_branch": "main"
+}

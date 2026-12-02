@@ -1,0 +1,16 @@
+{
+  "key": "CHRG-1",
+  "summary": "[BE] 충전기 고장 감지 모듈 구현",
+  "status": "To Do",
+  "priority": "High",
+  "type": "스토리",
+  "assignee": "tom",
+  "description": "## 배경\n\nOCPP 1.6 StatusNotification 메시지를 수신해 충전기 고장 여부를 판단하는 Python 모듈이 필요하다. 현재 고장 감지 로직이 없어 평균 2~4시간 후에야 인지되고 있다.\n\n## 구현 범위\n\n- FaultDetector 클래스: StatusNotification 파싱 및 고장 판단\n- 고장 판단 기준: OCPP status=Faulted 또는 Heartbeat 180초 미수신\n- 반환값: is_fault(bool), severity(critical/warning), error_code(str)\n\n## 기술 스택\n\n- Python 3.11\n- 외부 의존성 없음 (stdlib only)\n- 테스트: pytest",
+  "acceptance_criteria": [
+    "status=Faulted + errorCode 조합으로 고장을 올바르게 감지해야 한다",
+    "status=Available 수신 시 정상으로 판단해야 한다",
+    "Heartbeat 180초 초과 시 고장으로 판단해야 한다",
+    "모든 pytest 테스트가 통과해야 한다"
+  ],
+  "comments": []
+}

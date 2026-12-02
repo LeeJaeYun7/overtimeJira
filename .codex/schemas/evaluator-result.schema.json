@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "issues"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["PASS", "NEEDS_WORK"]},
+    "summary": {"type": "string"},
+    "issues": {"type": "array", "items": {"type": "string"}}
+  }
+}

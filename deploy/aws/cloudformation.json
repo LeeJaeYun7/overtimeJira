@@ -1,0 +1,1138 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "OvertimeJira dashboard and scheduled worker on Amazon ECS Fargate",
+  "Parameters": {
+    "ClusterName": {
+      "Type": "String",
+      "Default": "overnight-jira"
+    },
+    "VpcId": {
+      "Type": "AWS::EC2::VPC::Id"
+    },
+    "SubnetId": {
+      "Type": "AWS::EC2::Subnet::Id",
+      "Description": "Public subnet used by the ECS tasks and the EFS mount target."
+    },
+    "LoadBalancerSubnetId": {
+      "Type": "AWS::EC2::Subnet::Id",
+      "Description": "A public subnet in a different Availability Zone for the dashboard load balancer."
+    },
+    "DashboardIngressCidr": {
+      "Type": "String",
+      "Description": "IPv4 CIDR allowed to open the dashboard, for example 203.0.113.10/32.",
+      "AllowedPattern": "^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}/(?:[0-9]|[12][0-9]|3[0-2])$"
+    },
+    "BedrockModelId": {
+      "Type": "String",
+      "Default": "global.openai.gpt-6-sol",
+      "Description": "Amazon Bedrock Runtime inference profile used by Codex."
+    },
+    "OwlJiraAgentArn": {
+      "Type": "String",
+      "Default": "arn:aws:bedrock-agentcore:ap-northeast-2:008638004710:runtime/owl_jira_agent-uc4w8y2Bjz",
+      "Description": "Deployed OWL Jira AgentCore Runtime ARN."
+    },
+    "JiraReviewStatus": {
+      "Type": "String",
+      "Default": "\uac80\ud1a0 \uc911",
+      "Description": "Jira status requested after a verified PR is created; leave blank to disable."
+    },
+    "OvernightJql": {
+      "Type": "String",
+      "Default": "labels = \"overnight\" AND status != Done ORDER BY priority DESC"
+    },
+    "ScheduleExpression": {
+      "Type": "String",
+      "Default": "cron(0 19 * * ? *)"
+    },
+    "ScheduleTimezone": {
+      "Type": "String",
+      "Default": "Asia/Seoul"
+    },
+    "GitHubOidcSubject": {
+      "Type": "String",
+      "Default": "repo:sk-electlink@267486871/overnight-jira@1399078189:ref:refs/heads/main",
+      "Description": "Exact GitHub OIDC subject allowed to publish the worker image."
+    },
+    "GitHubOidcProviderArn": {
+      "Type": "String",
+      "Default": "",
+      "Description": "Existing GitHub Actions OIDC provider ARN; leave blank to create it."
+    }
+  },
+  "Conditions": {
+    "CreateGitHubOidcProvider": {
+      "Fn::Equals": [
+        {
+          "Ref": "GitHubOidcProviderArn"
+        },
+        ""
+      ]
+    }
+  },
+  "Resources": {
+    "Repository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "overnight-jira",
+        "ImageScanningConfiguration": {
+          "ScanOnPush": true
+        },
+        "ImageTagMutability": "MUTABLE"
+      }
+    },
+    "GitHubOidcProvider": {
+      "Type": "AWS::IAM::OIDCProvider",
+      "Condition": "CreateGitHubOidcProvider",
+      "Properties": {
+        "Url": "https://token.actions.githubusercontent.com",
+        "ClientIdList": [
+          "sts.amazonaws.com"
+        ]
+      }
+    },
+    "GitHubDeployRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "overnight-jira-github-deploy",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": {
+                  "Fn::If": [
+                    "CreateGitHubOidcProvider",
+                    {
+                      "Ref": "GitHubOidcProvider"
+                    },
+                    {
+                      "Ref": "GitHubOidcProviderArn"
+                    }
+                  ]
+                }
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                  "token.actions.githubusercontent.com:sub": {
+                    "Ref": "GitHubOidcSubject"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "PushWorkerImage",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ecr:GetAuthorizationToken",
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:BatchCheckLayerAvailability",
+                    "ecr:BatchGetImage",
+                    "ecr:CompleteLayerUpload",
+                    "ecr:GetDownloadUrlForLayer",
+                    "ecr:InitiateLayerUpload",
+                    "ecr:PutImage",
+                    "ecr:UploadLayerPart"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Repository",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "PolicyName": "RestartDashboardService",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ecs:DescribeServices",
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "ecs:UpdateService",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/${ClusterName}/overnight-jira-server"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "LogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/ecs/overnight-jira",
+        "RetentionInDays": 30
+      }
+    },
+    "LocalWorkQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": "overnight-jira-work",
+        "MessageRetentionPeriod": 345600,
+        "ReceiveMessageWaitTimeSeconds": 20,
+        "VisibilityTimeout": 900
+      }
+    },
+    "LocalEventQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": "overnight-jira-events",
+        "MessageRetentionPeriod": 345600,
+        "ReceiveMessageWaitTimeSeconds": 20,
+        "VisibilityTimeout": 300
+      }
+    },
+    "AtlassianApiKeySecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "Name": "overnight-jira/atlassian-api-key",
+        "Description": "Legacy Atlassian MCP secret retained during the AgentCore migration."
+      }
+    },
+    "GitHubTokenSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "Name": "overnight-jira/github-token",
+        "Description": "Fine-grained GitHub token exposed as GH_TOKEN; set the value after stack creation."
+      }
+    },
+    "TaskExecutionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+        ],
+        "Policies": [
+          {
+            "PolicyName": "ReadOvernightSecrets",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": [
+                    {
+                      "Ref": "GitHubTokenSecret"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "TaskRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "InvokeBedrockModel",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "bedrock:InvokeModel",
+                    "bedrock:InvokeModelWithResponseStream"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          },
+          {
+            "PolicyName": "InvokeOwlJiraAgent",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "bedrock-agentcore:InvokeAgentRuntime",
+                  "Resource": [
+                    {
+                      "Ref": "OwlJiraAgentArn"
+                    },
+                    {
+                      "Fn::Sub": "${OwlJiraAgentArn}/runtime-endpoint/*"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "PolicyName": "UseLocalWorkerQueues",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "sqs:SendMessage",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "LocalWorkQueue",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage",
+                    "sqs:GetQueueAttributes"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "LocalEventQueue",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "PolicyName": "MountRuntimeFileSystem",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "elasticfilesystem:ClientMount",
+                    "elasticfilesystem:ClientWrite"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "RuntimeFileSystem",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "elasticfilesystem:AccessPointArn": {
+                        "Fn::GetAtt": [
+                          "RuntimeAccessPoint",
+                          "Arn"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "WorkerSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Outbound-only access for the OvertimeJira worker",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": -1,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ]
+      }
+    },
+    "DashboardLoadBalancerSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Browser access to the OvertimeJira dashboard",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": {
+              "Ref": "DashboardIngressCidr"
+            }
+          }
+        ]
+      }
+    },
+    "DashboardServerSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Dashboard traffic from the application load balancer",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 3000,
+            "ToPort": 3000,
+            "SourceSecurityGroupId": {
+              "Ref": "DashboardLoadBalancerSecurityGroup"
+            }
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": -1,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ]
+      }
+    },
+    "FileSystemSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "NFS access from the OvertimeJira worker",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 2049,
+            "ToPort": 2049,
+            "SourceSecurityGroupId": {
+              "Ref": "WorkerSecurityGroup"
+            }
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 2049,
+            "ToPort": 2049,
+            "SourceSecurityGroupId": {
+              "Ref": "DashboardServerSecurityGroup"
+            }
+          }
+        ]
+      }
+    },
+    "RuntimeFileSystem": {
+      "Type": "AWS::EFS::FileSystem",
+      "Properties": {
+        "Encrypted": true,
+        "LifecyclePolicies": [
+          {
+            "TransitionToIA": "AFTER_30_DAYS"
+          }
+        ],
+        "FileSystemTags": [
+          {
+            "Key": "Name",
+            "Value": "overnight-jira-runtime"
+          }
+        ]
+      }
+    },
+    "RuntimeMountTarget": {
+      "Type": "AWS::EFS::MountTarget",
+      "Properties": {
+        "FileSystemId": {
+          "Ref": "RuntimeFileSystem"
+        },
+        "SubnetId": {
+          "Ref": "SubnetId"
+        },
+        "SecurityGroups": [
+          {
+            "Ref": "FileSystemSecurityGroup"
+          }
+        ]
+      }
+    },
+    "RuntimeAccessPoint": {
+      "Type": "AWS::EFS::AccessPoint",
+      "Properties": {
+        "FileSystemId": {
+          "Ref": "RuntimeFileSystem"
+        },
+        "PosixUser": {
+          "Uid": "10001",
+          "Gid": "10001"
+        },
+        "RootDirectory": {
+          "Path": "/overnight-jira",
+          "CreationInfo": {
+            "OwnerUid": "10001",
+            "OwnerGid": "10001",
+            "Permissions": "0750"
+          }
+        }
+      }
+    },
+    "WorkerTaskDefinition": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "DependsOn": "RuntimeMountTarget",
+      "Properties": {
+        "Family": "overnight-jira-worker",
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "Cpu": "2048",
+        "Memory": "4096",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "TaskExecutionRole",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "TaskRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "EphemeralStorage": {
+          "SizeInGiB": 50
+        },
+        "Volumes": [
+          {
+            "Name": "runtime",
+            "EFSVolumeConfiguration": {
+              "FilesystemId": {
+                "Ref": "RuntimeFileSystem"
+              },
+              "TransitEncryption": "ENABLED",
+              "AuthorizationConfig": {
+                "AccessPointId": {
+                  "Ref": "RuntimeAccessPoint"
+                },
+                "IAM": "ENABLED"
+              }
+            }
+          }
+        ],
+        "ContainerDefinitions": [
+          {
+            "Name": "worker",
+            "Image": {
+              "Fn::Sub": "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/overnight-jira:latest"
+            },
+            "Essential": true,
+            "MountPoints": [
+              {
+                "SourceVolume": "runtime",
+                "ContainerPath": "/runtime",
+                "ReadOnly": false
+              }
+            ],
+            "Command": [
+              "python",
+              "-m",
+              "harness.worker"
+            ],
+            "Environment": [
+              {
+                "Name": "AWS_REGION",
+                "Value": {
+                  "Ref": "AWS::Region"
+                }
+              },
+              {
+                "Name": "AWS_DEFAULT_REGION",
+                "Value": {
+                  "Ref": "AWS::Region"
+                }
+              },
+              {
+                "Name": "CODEX_MODEL",
+                "Value": {
+                  "Ref": "BedrockModelId"
+                }
+              },
+              {
+                "Name": "OVERNIGHT_JQL",
+                "Value": {
+                  "Ref": "OvernightJql"
+                }
+              },
+              {
+                "Name": "OWL_JIRA_AGENT_ARN",
+                "Value": {
+                  "Ref": "OwlJiraAgentArn"
+                }
+              },
+              {
+                "Name": "OWL_JIRA_REGION",
+                "Value": {
+                  "Ref": "AWS::Region"
+                }
+              },
+              {
+                "Name": "JIRA_REVIEW_STATUS",
+                "Value": {
+                  "Ref": "JiraReviewStatus"
+                }
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "GH_TOKEN",
+                "ValueFrom": {
+                  "Ref": "GitHubTokenSecret"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "LogGroup"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "worker"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "DashboardTaskDefinition": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "DependsOn": "RuntimeMountTarget",
+      "Properties": {
+        "Family": "overnight-jira-dashboard",
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "Cpu": "2048",
+        "Memory": "4096",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "TaskExecutionRole",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "TaskRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "EphemeralStorage": {
+          "SizeInGiB": 50
+        },
+        "Volumes": [
+          {
+            "Name": "runtime",
+            "EFSVolumeConfiguration": {
+              "FilesystemId": {
+                "Ref": "RuntimeFileSystem"
+              },
+              "TransitEncryption": "ENABLED",
+              "AuthorizationConfig": {
+                "AccessPointId": {
+                  "Ref": "RuntimeAccessPoint"
+                },
+                "IAM": "ENABLED"
+              }
+            }
+          }
+        ],
+        "ContainerDefinitions": [
+          {
+            "Name": "dashboard",
+            "Image": {
+              "Fn::Sub": "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/overnight-jira:latest"
+            },
+            "Essential": true,
+            "PortMappings": [
+              {
+                "ContainerPort": 3000,
+                "Protocol": "tcp"
+              }
+            ],
+            "MountPoints": [
+              {
+                "SourceVolume": "runtime",
+                "ContainerPath": "/runtime",
+                "ReadOnly": false
+              }
+            ],
+            "Command": [
+              "python",
+              "-m",
+              "harness.app"
+            ],
+            "Environment": [
+              {
+                "Name": "AWS_REGION",
+                "Value": {
+                  "Ref": "AWS::Region"
+                }
+              },
+              {
+                "Name": "AWS_DEFAULT_REGION",
+                "Value": {
+                  "Ref": "AWS::Region"
+                }
+              },
+              {
+                "Name": "CODEX_MODEL",
+                "Value": {
+                  "Ref": "BedrockModelId"
+                }
+              },
+              {
+                "Name": "OVERNIGHT_JQL",
+                "Value": {
+                  "Ref": "OvernightJql"
+                }
+              },
+              {
+                "Name": "OWL_JIRA_AGENT_ARN",
+                "Value": {
+                  "Ref": "OwlJiraAgentArn"
+                }
+              },
+              {
+                "Name": "OWL_JIRA_REGION",
+                "Value": {
+                  "Ref": "AWS::Region"
+                }
+              },
+              {
+                "Name": "JIRA_REVIEW_STATUS",
+                "Value": {
+                  "Ref": "JiraReviewStatus"
+                }
+              },
+              {
+                "Name": "ENABLE_INTERNAL_SCHEDULER",
+                "Value": "false"
+              },
+              {
+                "Name": "TICKET_SOURCE",
+                "Value": "jira"
+              },
+              {
+                "Name": "JIRA_TICKET_CACHE_SECONDS",
+                "Value": "300"
+              },
+              {
+                "Name": "EXECUTION_BACKEND",
+                "Value": "direct"
+              },
+              {
+                "Name": "LOCAL_WORK_QUEUE_URL",
+                "Value": {
+                  "Ref": "LocalWorkQueue"
+                }
+              },
+              {
+                "Name": "LOCAL_EVENT_QUEUE_URL",
+                "Value": {
+                  "Ref": "LocalEventQueue"
+                }
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "GH_TOKEN",
+                "ValueFrom": {
+                  "Ref": "GitHubTokenSecret"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "LogGroup"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "dashboard"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "DashboardLoadBalancer": {
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "Properties": {
+        "Name": "overnight-jira-dashboard",
+        "Scheme": "internet-facing",
+        "Type": "application",
+        "IpAddressType": "ipv4",
+        "SecurityGroups": [
+          {
+            "Ref": "DashboardLoadBalancerSecurityGroup"
+          }
+        ],
+        "Subnets": [
+          {
+            "Ref": "SubnetId"
+          },
+          {
+            "Ref": "LoadBalancerSubnetId"
+          }
+        ]
+      }
+    },
+    "DashboardTargetGroup": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "Name": "overnight-jira-dashboard",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "Protocol": "HTTP",
+        "Port": 3000,
+        "TargetType": "ip",
+        "HealthCheckEnabled": true,
+        "HealthCheckPath": "/",
+        "HealthCheckProtocol": "HTTP",
+        "Matcher": {
+          "HttpCode": "200-399"
+        }
+      }
+    },
+    "DashboardListener": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "DashboardLoadBalancer"
+        },
+        "Port": 80,
+        "Protocol": "HTTP",
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "DashboardTargetGroup"
+            }
+          }
+        ]
+      }
+    },
+    "DashboardService": {
+      "Type": "AWS::ECS::Service",
+      "DependsOn": [
+        "DashboardListener",
+        "RuntimeMountTarget"
+      ],
+      "Properties": {
+        "ServiceName": "overnight-jira-server",
+        "Cluster": {
+          "Ref": "ClusterName"
+        },
+        "TaskDefinition": {
+          "Ref": "DashboardTaskDefinition"
+        },
+        "DesiredCount": 1,
+        "LaunchType": "FARGATE",
+        "PlatformVersion": "LATEST",
+        "HealthCheckGracePeriodSeconds": 120,
+        "DeploymentConfiguration": {
+          "MinimumHealthyPercent": 0,
+          "MaximumPercent": 200
+        },
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "AssignPublicIp": "ENABLED",
+            "Subnets": [
+              {
+                "Ref": "SubnetId"
+              }
+            ],
+            "SecurityGroups": [
+              {
+                "Ref": "DashboardServerSecurityGroup"
+              }
+            ]
+          }
+        },
+        "LoadBalancers": [
+          {
+            "ContainerName": "dashboard",
+            "ContainerPort": 3000,
+            "TargetGroupArn": {
+              "Ref": "DashboardTargetGroup"
+            }
+          }
+        ]
+      }
+    },
+    "SchedulerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "RunOvernightTask",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ecs:RunTask",
+                  "Resource": {
+                    "Ref": "WorkerTaskDefinition"
+                  },
+                  "Condition": {
+                    "ArnEquals": {
+                      "ecs:cluster": {
+                        "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "iam:PassRole",
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "TaskExecutionRole",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::GetAtt": [
+                        "TaskRole",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Schedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": "overnight-jira-daily",
+        "Description": "Start the OvertimeJira worker every evening.",
+        "State": "DISABLED",
+        "ScheduleExpression": {
+          "Ref": "ScheduleExpression"
+        },
+        "ScheduleExpressionTimezone": {
+          "Ref": "ScheduleTimezone"
+        },
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}"
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "SchedulerRole",
+              "Arn"
+            ]
+          },
+          "EcsParameters": {
+            "TaskDefinitionArn": {
+              "Ref": "WorkerTaskDefinition"
+            },
+            "LaunchType": "FARGATE",
+            "PlatformVersion": "LATEST",
+            "TaskCount": 1,
+            "NetworkConfiguration": {
+              "AwsvpcConfiguration": {
+                "AssignPublicIp": "ENABLED",
+                "Subnets": [
+                  {
+                    "Ref": "SubnetId"
+                  }
+                ],
+                "SecurityGroups": [
+                  {
+                    "Ref": "WorkerSecurityGroup"
+                  }
+                ]
+              }
+            }
+          },
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 3600,
+            "MaximumRetryAttempts": 0
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "RepositoryUri": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Repository",
+          "RepositoryUri"
+        ]
+      }
+    },
+    "TaskDefinitionArn": {
+      "Value": {
+        "Ref": "WorkerTaskDefinition"
+      }
+    },
+    "DashboardTaskDefinitionArn": {
+      "Value": {
+        "Ref": "DashboardTaskDefinition"
+      }
+    },
+    "DashboardServiceName": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DashboardService",
+          "Name"
+        ]
+      }
+    },
+    "DashboardUrl": {
+      "Value": {
+        "Fn::Sub": "http://${DashboardLoadBalancer.DNSName}"
+      }
+    },
+    "ScheduleName": {
+      "Value": {
+        "Ref": "Schedule"
+      }
+    },
+    "BedrockModelId": {
+      "Value": {
+        "Ref": "BedrockModelId"
+      }
+    },
+    "OwlJiraAgentArn": {
+      "Value": {
+        "Ref": "OwlJiraAgentArn"
+      }
+    },
+    "AtlassianApiKeySecretName": {
+      "Value": {
+        "Ref": "AtlassianApiKeySecret"
+      }
+    },
+    "GitHubTokenSecretName": {
+      "Value": {
+        "Ref": "GitHubTokenSecret"
+      }
+    },
+    "RuntimeFileSystemId": {
+      "Value": {
+        "Ref": "RuntimeFileSystem"
+      }
+    },
+    "GitHubDeployRoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "GitHubDeployRole",
+          "Arn"
+        ]
+      }
+    },
+    "LocalWorkQueueUrl": {
+      "Value": {
+        "Ref": "LocalWorkQueue"
+      }
+    },
+    "LocalWorkQueueArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "LocalWorkQueue",
+          "Arn"
+        ]
+      }
+    },
+    "LocalEventQueueUrl": {
+      "Value": {
+        "Ref": "LocalEventQueue"
+      }
+    },
+    "LocalEventQueueArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "LocalEventQueue",
+          "Arn"
+        ]
+      }
+    }
+  }
+}

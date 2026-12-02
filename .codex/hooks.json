@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./.codex/hooks/kill-switch.sh",
+            "async": false,
+            "timeout": 5,
+            "statusMessage": "Checking AGENT_STOP"
+          }
+        ]
+      }
+    ]
+  }
+}

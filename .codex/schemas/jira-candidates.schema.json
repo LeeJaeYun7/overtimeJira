@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tickets"],
+  "properties": {
+    "tickets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "summary",
+          "status",
+          "priority",
+          "type",
+          "assignee",
+          "estimate_hours",
+          "description",
+          "acceptance_criteria",
+          "comments",
+          "repo"
+        ],
+        "properties": {
+          "key": {"type": "string"},
+          "summary": {"type": "string"},
+          "status": {"type": "string"},
+          "priority": {"type": "string"},
+          "type": {"type": "string"},
+          "assignee": {"type": "string"},
+          "estimate_hours": {"type": ["number", "null"]},
+          "description": {"type": "string"},
+          "acceptance_criteria": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "comments": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "repo": {"type": ["string", "null"]}
+        }
+      }
+    }
+  }
+}

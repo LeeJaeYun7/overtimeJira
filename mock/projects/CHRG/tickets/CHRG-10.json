@@ -1,0 +1,27 @@
+{
+  "key": "CHRG-10",
+  "summary": "[BE] OCPP 1.6 Central System 핵심 구현",
+  "status": "To Do",
+  "priority": "Highest",
+  "type": "스토리",
+  "assignee": "tom",
+  "estimate_hours": 6,
+  "description": "## 배경\n\n현재 충전기들은 OCPP 1.6 JSON으로 상태를 전송하지만 수신하는 Central System이 없다. S3 로그 적재만 되고 있는 상태. 이번 스프린트에서 운영 가능한 수준의 Central System을 구현한다.\n\n## 구현 범위\n\n### 1. OCPP WebSocket 서버 (core)\n- asyncio 기반 WebSocket 서버 (충전기 동시 접속 100개 목표)\n- 충전기 인증: Basic Auth (charger_id / password)\n- 메시지 핸들러 구현:\n  - BootNotification\n  - Heartbeat\n  - StatusNotification (FaultDetector 연동)\n  - StartTransaction / StopTransaction\n  - MeterValues\n- 충전기 레지스트리: 접속 세션 in-memory 관리\n\n### 2. REST API 서버 (api)\n- FastAPI 기반\n- GET  /chargers              : 전체 충전기 목록 + 현재 상태\n- GET  /chargers/{id}         : 충전기 상세 (세션, 트랜잭션 이력)\n- GET  /chargers/{id}/faults  : 고장 이력\n- POST /chargers/{id}/reset   : 원격 재시작 명령\n- GET  /metrics               : Prometheus 형식 지표\n\n### 3. 대시보드 UI (ui)\n- 기존 대시보드(app.py) 확장\n- 실시간 WebSocket 연결 충전기 목록\n- 트랜잭션 시작/종료 이벤트 스트림\n- 고장 히스토리 테이블\n\n## 기술 스택\n- Python 3.11, asyncio, websockets, FastAPI, uvicorn\n- pytest + pytest-asyncio\n- 외부 DB 없음 (in-memory, 재시작 시 초기화 허용)\n\n## 완료 기준 (AC)\n- [ ] BootNotification 수신 시 충전기가 레지스트리에 등록되고 Accepted 응답을 반환한다\n- [ ] Heartbeat 180초 초과 시 해당 충전기를 오프라인으로 마킹한다\n- [ ] StatusNotification Faulted 수신 시 FaultDetector가 호출되고 고장 이력에 기록된다\n- [ ] StartTransaction / StopTransaction이 정상 처리되고 트랜잭션 이력이 남는다\n- [ ] REST API가 모든 엔드포인트에서 200을 반환한다\n- [ ] pytest 전체 통과 (목표 40개 이상)\n- [ ] 대시보드에서 실시간 충전기 상태가 보인다",
+  "acceptance_criteria": [
+    "BootNotification → 레지스트리 등록 + Accepted 응답",
+    "Heartbeat 180초 초과 → 오프라인 마킹",
+    "StatusNotification Faulted → FaultDetector 호출 + 고장 이력 기록",
+    "StartTransaction / StopTransaction → 트랜잭션 이력 저장",
+    "REST API 전 엔드포인트 200 응답",
+    "pytest 40개 이상 전체 통과",
+    "대시보드 실시간 충전기 상태 표시"
+  ],
+  "suggested_streams": {
+    "core": "OCPP WebSocket 서버 + 메시지 핸들러 + 레지스트리",
+    "api":  "REST API 서버 + 엔드포인트 구현",
+    "ui":   "대시보드 UI 확장"
+  },
+  "comments": [],
+  "repo": "https://github.com/tom-skelectlink/ev-charger-backend.git",
+  "default_branch": "main"
+}
