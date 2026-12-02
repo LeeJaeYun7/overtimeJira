@@ -5,7 +5,7 @@ This repository runs long Jira implementation tasks through OpenAI Codex.
 ## Source of truth
 
 - `workspace/<KEY>/discovery.json`: repository and test discovery
-- `workspace/<KEY>/features.json`: immutable feature plan except for each feature's `passes` value
+- `workspace/<KEY>/features.json`: feature plan and per-feature status
 - `workspace/<KEY>/PROGRESS.md`: human-readable session history
 - `state/loop-state-<KEY>.json`: machine-readable completion state
 

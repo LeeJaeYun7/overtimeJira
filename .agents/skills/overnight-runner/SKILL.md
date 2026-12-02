@@ -13,11 +13,12 @@ Read `PROGRESS.md`, `discovery.json`, `features.json`, the ticket state file, ta
 
 ## Implement
 
-- Select the first dependency-ready feature whose `passes` value is `false`.
+- Select the first dependency-ready feature whose `passes` value is `false` and that has no `blocked` value.
 - Implement only that feature and its tests.
 - Run its focused test command and the workspace baseline command.
-- Retry a failing implementation at most five times. Record a concrete blocker instead of looping indefinitely.
-- Change only the selected feature's `passes` value, and only after its tests pass.
+- Retry a failing implementation at most five times. After the fifth failure, set that feature's `blocked` to a concrete reason string, record the blocker in `PROGRESS.md`, and move on. Set `blocked` on every feature whose dependency is blocked, naming that dependency.
+- When no selectable feature remains and at least one is blocked, stop: set `phase: "done"` and `final_verify: "fail"` in the loop-state file, listing the blocked features as the failed criteria. Do not run final verification.
+- Change only the selected feature's `passes` or `blocked` value; set `passes: true` only after its tests pass.
 - Commit verified product changes with a ticket- and feature-specific message. Do not add automated co-author metadata.
 - Append test evidence and the next action to `PROGRESS.md`.
 
